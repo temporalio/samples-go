@@ -26,16 +26,16 @@ When the approval signal finally arrives, the agent resumes exactly where it pau
 
 - **`delete_resource` runs in-workflow and only *simulates* the delete** (it returns
   a status map) to keep the demo deterministic. A real destructive operation does I/O
-  and must not run in the workflow — expose it with `googleadk.ActivityAsTool` so it
-  runs worker-side under Temporal's retry/timeout policy. The confirmation gate is
-  identical either way: the tool still calls `ctx.RequestConfirmation(...)` before
-  doing the work.
+  and must not run in the workflow. Expose it with `googleadk.ActivityAsTool` and
+  wrap its toolset with `tool.WithConfirmation` to require approval before the
+  Activity runs. The Activity receives `context.Context` and cannot call
+  `RequestConfirmation` itself. `ActivityAsTool` alone does not require approval.
 - **The workflow waits for all pending decisions before resuming.** ADK emits
   each confirmation request once, so the workflow keeps them until every request
   has a decision. Query `pending-confirmations` to see each request's
-  `FunctionCallID`, tool arguments, and hint. A decision may omit `FunctionCallID`
-  only when one request remains. Ambiguous, unknown, or duplicate decisions are
-  dropped with a warning.
+  `FunctionCallID`, tool arguments, and hint. Every decision must include its
+  `FunctionCallID`, even when only one request remains. Malformed decisions and
+  decisions with missing, unknown, or duplicate IDs are dropped with a warning.
 - **`Result.Approved` is true only when at least one decision was received and
   every decision was an approval.** A later approval does not hide an earlier denial.
 
@@ -61,9 +61,11 @@ go run googleadk/humanintheloop/starter/main.go
 ```
 
 The starter asks the agent to delete a resource; the workflow pauses awaiting
-approval, and the starter then sends an approval signal (via
-`client.SignalWorkflow`) to demonstrate the resume. In a real system the signal
-would come from an operator clicking "approve" in a UI, possibly much later.
+approval, and the starter queries pending requests and sends an approval signal
+for each ID (via `client.SignalWorkflow`) to demonstrate the resume. It keeps
+checking until the workflow completes, including later confirmation rounds.
+In a real system the signal would come from an operator clicking "approve" in a
+UI, possibly much later.
 
 ### Test without a live LLM
 

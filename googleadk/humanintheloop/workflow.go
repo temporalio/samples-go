@@ -10,6 +10,7 @@
 package humanintheloop
 
 import (
+	"encoding/json"
 	"slices"
 
 	"go.temporal.io/sdk/workflow"
@@ -59,10 +60,9 @@ type Result struct {
 //
 // NOTE: this runs in-workflow and only simulates the delete (it returns a status
 // map), which keeps the sample deterministic. A real destructive operation does
-// I/O and must NOT run in the workflow — expose it with googleadk.ActivityAsTool
-// so it runs worker-side under Temporal's retry/timeout policy. The confirmation
-// gate is identical either way: request confirmation first, do the work only once
-// confirmed.
+// I/O and must NOT run in the workflow. Expose it with googleadk.ActivityAsTool
+// and wrap its toolset with tool.WithConfirmation to gate the Activity on approval.
+// The Activity itself receives context.Context and cannot request confirmation.
 func deleteResource(tctx agent.Context, args DeleteArgs) (map[string]any, error) {
 	if tctx.ToolConfirmation() == nil {
 		if err := tctx.RequestConfirmation("Delete "+args.Resource+"?", nil); err != nil {
@@ -154,18 +154,24 @@ func ApprovalWorkflow(ctx workflow.Context, request string) (Result, error) {
 		// Durably wait for a decision on every pending confirmation. The workflow
 		// can wait across worker restarts without losing requests or decisions.
 		//
-		// Omit FunctionCallID only when one request remains. Query
+		// Every decision must include its FunctionCallID. Query
 		// PendingConfirmationsQuery for the IDs, tool arguments, and hints.
 		var batch []googleadk.ConfirmationDecision
 		for len(waiting) > 0 {
+			// Receive raw JSON so a failed decode cannot leave fields behind
+			// when the SDK reads the next signal into the same destination.
+			var raw json.RawMessage
+			decisions.Receive(ctx, &raw)
 			var decision googleadk.ConfirmationDecision
-			decisions.Receive(ctx, &decision)
+			// Decoding into this string/bool struct is deterministic.
+			err := json.Unmarshal(raw, &decision) //workflowcheck:ignore
+			if err != nil {
+				workflow.GetLogger(ctx).Warn("Ignoring malformed confirmation", "Error", err)
+				continue
+			}
 			if decision.FunctionCallID == "" {
-				if len(waiting) != 1 {
-					workflow.GetLogger(ctx).Warn("Ignoring confirmation without an ID: several requests are pending")
-					continue
-				}
-				decision.FunctionCallID = waiting[0].FunctionCallID
+				workflow.GetLogger(ctx).Warn("Ignoring confirmation without an ID")
+				continue
 			}
 			i := slices.IndexFunc(waiting, func(p googleadk.PendingConfirmation) bool {
 				return p.FunctionCallID == decision.FunctionCallID

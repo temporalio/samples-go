@@ -48,21 +48,16 @@ func TestMultiAgentWorkflow(t *testing.T) {
 		}
 	})
 
-	// Per-agent scripted models keyed by their distinct model names.
+	// One model scripts the turns in the order the agents call it.
 	//   coordinator: turn 1 delegates to the weather specialist.
 	//   weather specialist: turn 1 calls get_weather, turn 2 answers.
 	//   jokes specialist: never invoked in this scenario.
 	acts, err := googleadk.NewActivities(googleadk.Config{
 		Models: map[string]googleadk.ModelFactory{
-			multiagent.CoordinatorModelName: scriptedModelFactory(
+			multiagent.ModelName: scriptedModelFactory(
 				googleadk.FunctionCallResponse("t1", "transfer_to_agent", map[string]any{"agent_name": "weather"}),
-			),
-			multiagent.WeatherModelName: scriptedModelFactory(
 				googleadk.FunctionCallResponse("call-1", multiagent.WeatherToolName, map[string]any{"city": "San Francisco"}),
 				googleadk.TextResponse("It's sunny, 72°F in San Francisco."),
-			),
-			multiagent.JokesModelName: scriptedModelFactory(
-				googleadk.TextResponse("Why did the cloud break up with the fog? It needed space."),
 			),
 		},
 	})

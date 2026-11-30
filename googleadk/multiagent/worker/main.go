@@ -26,18 +26,15 @@ func main() {
 	defer c.Close()
 
 	// The plugin registers the integration's model Activity on the worker. Every
-	// agent in the tree uses a distinct model name so they can be scripted
-	// independently in tests; here they all resolve to the same real Gemini
-	// model. The API key is read worker-side and never crosses into the workflow.
+	// agent uses the same Gemini model name. The API key is read worker-side and
+	// never crosses into the workflow.
 	gemModel := func(ctx context.Context, name string) (model.LLM, error) {
 		// nil config reads GEMINI_API_KEY / GOOGLE_API_KEY from the env.
-		return gemini.NewModel(ctx, "gemini-3.8-flash", nil)
+		return gemini.NewModel(ctx, name, nil)
 	}
 	adkPlugin, err := googleadk.NewPlugin(googleadk.Config{
 		Models: map[string]googleadk.ModelFactory{
-			multiagent.CoordinatorModelName: gemModel,
-			multiagent.WeatherModelName:     gemModel,
-			multiagent.JokesModelName:       gemModel,
+			multiagent.ModelName: gemModel,
 		},
 	})
 	if err != nil {

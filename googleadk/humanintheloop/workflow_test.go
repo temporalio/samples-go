@@ -14,7 +14,6 @@ import (
 	"go.temporal.io/sdk/testsuite"
 
 	"google.golang.org/adk/v2/model"
-	"google.golang.org/genai"
 
 	"go.temporal.io/googleadk"
 
@@ -68,7 +67,12 @@ func TestApprovalWorkflow(t *testing.T) {
 	// Approve after a delay, via the real signal the workflow blocks on. Until this
 	// fires the workflow is durably waiting; the delete cannot have run yet.
 	env.RegisterDelayedCallback(func() {
-		env.SignalWorkflow(googleadk.ConfirmationSignalName, googleadk.ConfirmationDecision{Confirmed: true})
+		value, err := env.QueryWorkflow(humanintheloop.PendingConfirmationsQuery)
+		require.NoError(t, err)
+		var pending []googleadk.PendingConfirmation
+		require.NoError(t, value.Get(&pending))
+		require.Len(t, pending, 1)
+		env.SignalWorkflow(googleadk.ConfirmationSignalName, googleadk.ConfirmationDecision{FunctionCallID: pending[0].FunctionCallID, Confirmed: true})
 	}, time.Second)
 
 	env.ExecuteWorkflow(humanintheloop.ApprovalWorkflow, "Please delete the resource named prod-db.")
@@ -102,13 +106,17 @@ func TestApprovalWorkflowDenied(t *testing.T) {
 	require.NoError(t, err)
 	env.RegisterActivityWithOptions(acts.InvokeModel, activity.RegisterOptions{Name: googleadk.InvokeModelActivityName})
 
-	// A dropped signal must not leave fields behind when the next JSON signal
-	// omits them. In particular, the denial must not inherit the stale ID.
+	// Ignore a stale approval, then accept a denial for the queried ID.
 	env.RegisterDelayedCallback(func() {
 		env.SignalWorkflow(googleadk.ConfirmationSignalName, map[string]any{"FunctionCallID": "stale", "Confirmed": true})
 	}, time.Second)
 	env.RegisterDelayedCallback(func() {
-		env.SignalWorkflow(googleadk.ConfirmationSignalName, map[string]any{"Confirmed": false})
+		value, err := env.QueryWorkflow(humanintheloop.PendingConfirmationsQuery)
+		require.NoError(t, err)
+		var pending []googleadk.PendingConfirmation
+		require.NoError(t, value.Get(&pending))
+		require.Len(t, pending, 1)
+		env.SignalWorkflow(googleadk.ConfirmationSignalName, map[string]any{"FunctionCallID": pending[0].FunctionCallID, "Confirmed": false})
 	}, 2*time.Second)
 
 	env.ExecuteWorkflow(humanintheloop.ApprovalWorkflow, "Please delete the resource named prod-db.")
@@ -121,26 +129,34 @@ func TestApprovalWorkflowDenied(t *testing.T) {
 	assert.False(t, res.Approved, "the workflow must record the human's denial")
 }
 
-// TestApprovalWorkflowTwoConfirmations checks that the workflow waits for both
-// decisions before resuming, and that each tool's actual result reaches the model.
+// TestApprovalWorkflowTwoConfirmations checks decisions in one or two rounds,
+// including malformed, missing-ID, and duplicate signals and actual tool results.
 func TestApprovalWorkflowTwoConfirmations(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
 		prodApproved bool
+		sequential   bool
 	}{
 		{name: "both approved", prodApproved: true},
 		{name: "denied then approved", prodApproved: false},
+		{name: "two rounds approved", prodApproved: true, sequential: true},
+		{name: "two rounds denied then approved", prodApproved: false, sequential: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var s testsuite.WorkflowTestSuite
 			env := s.NewTestWorkflowEnvironment()
 			env.RegisterWorkflow(humanintheloop.ApprovalWorkflow)
 
-			twoDeletes := googleadk.FunctionCallResponse("call-1", humanintheloop.DeleteToolName, map[string]any{"resource": "prod-db"})
-			twoDeletes.Content.Parts = append(twoDeletes.Content.Parts, &genai.Part{
-				FunctionCall: &genai.FunctionCall{ID: "call-2", Name: humanintheloop.DeleteToolName, Args: map[string]any{"resource": "staging-db"}},
-			})
-			fm := &recordingModel{FakeModel: googleadk.NewFakeModel(twoDeletes, googleadk.TextResponse("Decisions applied."))}
+			first := googleadk.FunctionCallResponse("call-1", humanintheloop.DeleteToolName, map[string]any{"resource": "prod-db"})
+			second := googleadk.FunctionCallResponse("call-2", humanintheloop.DeleteToolName, map[string]any{"resource": "staging-db"})
+			responses := []*model.LLMResponse{first}
+			if tc.sequential {
+				responses = append(responses, second)
+			} else {
+				first.Content.Parts = append(first.Content.Parts, second.Content.Parts...)
+			}
+			responses = append(responses, googleadk.TextResponse("Decisions applied."))
+			fm := &recordingModel{FakeModel: googleadk.NewFakeModel(responses...)}
 			acts, err := googleadk.NewActivities(googleadk.Config{
 				Models: map[string]googleadk.ModelFactory{
 					humanintheloop.ModelName: func(context.Context, string) (model.LLM, error) { return fm, nil },
@@ -157,36 +173,52 @@ func TestApprovalWorkflowTwoConfirmations(t *testing.T) {
 				return requests
 			}
 			var firstID string
+			callbacks := 0
+			initialPending := 2
+			if tc.sequential {
+				initialPending = 1
+			}
 			env.RegisterDelayedCallback(func() {
+				callbacks++
 				requests := pending()
-				require.Len(t, requests, 2)
+				require.Len(t, requests, initialPending)
 				assert.Equal(t, "prod-db", requests[0].OriginalCall.Args["resource"])
 				assert.Equal(t, "Delete prod-db?", requests[0].Hint)
-				// This signal is ambiguous and must leave both requests pending.
-				env.SignalWorkflow(googleadk.ConfirmationSignalName, googleadk.ConfirmationDecision{Confirmed: true})
+				// A failed decode must not lend its ID to the next signal.
+				env.SignalWorkflow(googleadk.ConfirmationSignalName, map[string]any{
+					"FunctionCallID": requests[len(requests)-1].FunctionCallID, "Confirmed": "no",
+				})
+				env.SignalWorkflow(googleadk.ConfirmationSignalName, map[string]any{"Confirmed": true})
 			}, time.Second)
 			env.RegisterDelayedCallback(func() {
+				callbacks++
 				requests := pending()
-				require.Len(t, requests, 2)
+				require.Len(t, requests, initialPending)
 				firstID = requests[0].FunctionCallID
 				env.SignalWorkflow(googleadk.ConfirmationSignalName, googleadk.ConfirmationDecision{FunctionCallID: firstID, Confirmed: tc.prodApproved})
 			}, 2*time.Second)
 			env.RegisterDelayedCallback(func() {
+				callbacks++
 				requests := pending()
 				require.Len(t, requests, 1)
 				assert.Equal(t, "staging-db", requests[0].OriginalCall.Args["resource"])
 				// A duplicate must neither answer staging-db nor change the first decision.
 				env.SignalWorkflow(googleadk.ConfirmationSignalName, googleadk.ConfirmationDecision{FunctionCallID: firstID, Confirmed: !tc.prodApproved})
+				// An ID-less approval must not answer the remaining request,
+				// including when it came from the model's next turn.
+				env.SignalWorkflow(googleadk.ConfirmationSignalName, map[string]any{"Confirmed": true})
 			}, 3*time.Second)
 			env.RegisterDelayedCallback(func() {
-				require.Len(t, pending(), 1)
-				// With only one request left, omitting the ID is unambiguous.
-				env.SignalWorkflow(googleadk.ConfirmationSignalName, map[string]any{"Confirmed": true})
+				callbacks++
+				requests := pending()
+				require.Len(t, requests, 1)
+				env.SignalWorkflow(googleadk.ConfirmationSignalName, googleadk.ConfirmationDecision{FunctionCallID: requests[0].FunctionCallID, Confirmed: true})
 			}, 4*time.Second)
 
 			env.ExecuteWorkflow(humanintheloop.ApprovalWorkflow, "Please delete prod-db and staging-db.")
 			require.True(t, env.IsWorkflowCompleted())
 			require.NoError(t, env.GetWorkflowError())
+			assert.Equal(t, 4, callbacks, "every scheduled signal and pending-request check must run")
 			assert.Empty(t, pending())
 
 			var res humanintheloop.Result
@@ -196,20 +228,29 @@ func TestApprovalWorkflowTwoConfirmations(t *testing.T) {
 
 			fm.mu.Lock()
 			defer fm.mu.Unlock()
-			require.Len(t, fm.requests, 2, "the model must resume only after both decisions")
-			deleted := map[string]string{}
-			for _, content := range fm.requests[1].Contents {
-				for _, part := range content.Parts {
-					if fr := part.FunctionResponse; fr != nil && fr.Name == humanintheloop.DeleteToolName && fr.Response["status"] == "deleted" {
-						deleted[fr.ID] = fr.Response["resource"].(string)
+			modelCalls := 2
+			if tc.sequential {
+				modelCalls = 3
+			}
+			require.Len(t, fm.requests, modelCalls, "the model must resume only after each round's decisions")
+			results := map[string]map[string]any{}
+			for _, request := range fm.requests[1:] {
+				for _, content := range request.Contents {
+					for _, part := range content.Parts {
+						if fr := part.FunctionResponse; fr != nil && fr.Name == humanintheloop.DeleteToolName {
+							results[fr.ID] = fr.Response
+						}
 					}
 				}
 			}
-			wantDeleted := map[string]string{"call-2": "staging-db"}
-			if tc.prodApproved {
-				wantDeleted["call-1"] = "prod-db"
+			wantResults := map[string]map[string]any{
+				"call-1": {"error": `error tool "delete_resource" call is rejected`},
+				"call-2": {"status": "deleted", "resource": "staging-db"},
 			}
-			assert.Equal(t, wantDeleted, deleted, "tool results must match the approvals")
+			if tc.prodApproved {
+				wantResults["call-1"] = map[string]any{"status": "deleted", "resource": "prod-db"}
+			}
+			assert.Equal(t, wantResults, results, "both approvals and denials must reach the model")
 		})
 	}
 }

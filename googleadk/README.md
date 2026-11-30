@@ -41,7 +41,7 @@ Every sample runs against a scripted `FakeModel` in its `*_test.go`, so
 
 ### Prerequisites (for running against a live model)
 
-- Go 1.26.6 or later.
+- The Go version required by [`go.mod`](../go.mod).
 - A running [Temporal server](https://github.com/temporalio/samples-go/tree/main/#how-to-use)
   (e.g. `temporal server start-dev`).
 - A Gemini API key from <https://aistudio.google.com/apikey>, exported worker-side:

@@ -28,13 +28,8 @@ const (
 	// TaskQueue is the task queue the worker listens on and the starter targets.
 	TaskQueue = "google-adk-multiagent"
 
-	// CoordinatorModelName, WeatherModelName, and JokesModelName are distinct
-	// model names so the worker (and the test) can register a separate
-	// ModelFactory per agent and script each one independently. In production
-	// they all resolve to the same Gemini model behind the InvokeModel Activity.
-	CoordinatorModelName = "gemini-3.8-flash-coordinator"
-	WeatherModelName     = "gemini-3.8-flash-weather"
-	JokesModelName       = "gemini-3.8-flash-jokes"
+	// ModelName is sent to Gemini by every agent in the tree.
+	ModelName = "gemini-3.8-flash"
 
 	// WeatherToolName is both the tool name the model sees and the Activity name
 	// the tool dispatches, so the worker must register GetWeather under this name.
@@ -77,7 +72,7 @@ func MultiAgentWorkflow(ctx workflow.Context, question string) (string, error) {
 	weather, err := llmagent.New(llmagent.Config{
 		Name:        "weather",
 		Description: "answers questions about the current weather in a city",
-		Model:       googleadk.NewModel(WeatherModelName),
+		Model:       googleadk.NewModel(ModelName),
 		Instruction: "You are a weather specialist. Use the get_weather tool to answer weather questions.",
 		Tools:       []tool.Tool{weatherTool},
 	})
@@ -89,7 +84,7 @@ func MultiAgentWorkflow(ctx workflow.Context, question string) (string, error) {
 	jokes, err := llmagent.New(llmagent.Config{
 		Name:        "jokes",
 		Description: "tells a light-hearted joke",
-		Model:       googleadk.NewModel(JokesModelName),
+		Model:       googleadk.NewModel(ModelName),
 		Instruction: "You are a comedian. Respond with a short, friendly joke.",
 	})
 	if err != nil {
@@ -102,7 +97,7 @@ func MultiAgentWorkflow(ctx workflow.Context, question string) (string, error) {
 	coordinator, err := llmagent.New(llmagent.Config{
 		Name:        "coordinator",
 		Description: "routes the user's request to the right specialist",
-		Model:       googleadk.NewModel(CoordinatorModelName),
+		Model:       googleadk.NewModel(ModelName),
 		Instruction: "You are a router. Delegate weather questions to the weather agent " +
 			"and requests for a joke to the jokes agent. Do not answer directly.",
 		SubAgents: []agent.Agent{weather, jokes},
