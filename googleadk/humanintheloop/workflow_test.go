@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go.temporal.io/sdk/activity"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 
 	"google.golang.org/adk/v2/model"
@@ -46,45 +47,61 @@ func (m *recordingModel) GenerateContent(ctx context.Context, req *model.LLMRequ
 // (googleadk.ConfirmationSignalName), after which the workflow resumes and the
 // delete runs. This exercises the actual signal round-trip, not a two-pass loop.
 func TestApprovalWorkflow(t *testing.T) {
-	var s testsuite.WorkflowTestSuite
-	env := s.NewTestWorkflowEnvironment()
+	for _, cancel := range []bool{false, true} {
+		name := "approved"
+		if cancel {
+			name = "cancelled while awaiting approval"
+		}
+		t.Run(name, func(t *testing.T) {
+			var s testsuite.WorkflowTestSuite
+			env := s.NewTestWorkflowEnvironment()
 
-	env.RegisterWorkflow(humanintheloop.ApprovalWorkflow)
+			env.RegisterWorkflow(humanintheloop.ApprovalWorkflow)
 
-	// Scripted model: turn 1 (before approval) calls delete_resource; turn 2
-	// (after the resume) produces the final text confirming the delete.
-	acts, err := googleadk.NewActivities(googleadk.Config{
-		Models: map[string]googleadk.ModelFactory{
-			humanintheloop.ModelName: scriptedModelFactory(
-				googleadk.FunctionCallResponse("call-1", humanintheloop.DeleteToolName, map[string]any{"resource": "prod-db"}),
-				googleadk.TextResponse("Deleted prod-db."),
-			),
-		},
-	})
-	require.NoError(t, err)
-	env.RegisterActivityWithOptions(acts.InvokeModel, activity.RegisterOptions{Name: googleadk.InvokeModelActivityName})
+			// Scripted model: turn 1 (before approval) calls delete_resource; turn 2
+			// (after the resume) produces the final text confirming the delete.
+			acts, err := googleadk.NewActivities(googleadk.Config{
+				Models: map[string]googleadk.ModelFactory{
+					humanintheloop.ModelName: scriptedModelFactory(
+						googleadk.FunctionCallResponse("call-1", humanintheloop.DeleteToolName, map[string]any{"resource": "prod-db"}),
+						googleadk.TextResponse("Deleted prod-db."),
+					),
+				},
+			})
+			require.NoError(t, err)
+			env.RegisterActivityWithOptions(acts.InvokeModel, activity.RegisterOptions{Name: googleadk.InvokeModelActivityName})
 
-	// Approve after a delay, via the real signal the workflow blocks on. Until this
-	// fires the workflow is durably waiting; the delete cannot have run yet.
-	env.RegisterDelayedCallback(func() {
-		value, err := env.QueryWorkflow(humanintheloop.PendingConfirmationsQuery)
-		require.NoError(t, err)
-		var pending []googleadk.PendingConfirmation
-		require.NoError(t, value.Get(&pending))
-		require.Len(t, pending, 1)
-		env.SignalWorkflow(googleadk.ConfirmationSignalName, googleadk.ConfirmationDecision{FunctionCallID: pending[0].FunctionCallID, Confirmed: true})
-	}, time.Second)
+			// Approve after a delay, via the real signal the workflow blocks on. Until this
+			// fires the workflow is durably waiting; the delete cannot have run yet.
+			env.RegisterDelayedCallback(func() {
+				value, err := env.QueryWorkflow(humanintheloop.PendingConfirmationsQuery)
+				require.NoError(t, err)
+				var pending []googleadk.PendingConfirmation
+				require.NoError(t, value.Get(&pending))
+				require.Len(t, pending, 1)
+				if cancel {
+					env.CancelWorkflow()
+				} else {
+					env.SignalWorkflow(googleadk.ConfirmationSignalName, googleadk.ConfirmationDecision{FunctionCallID: pending[0].FunctionCallID, Confirmed: true})
+				}
+			}, time.Second)
 
-	env.ExecuteWorkflow(humanintheloop.ApprovalWorkflow, "Please delete the resource named prod-db.")
+			env.ExecuteWorkflow(humanintheloop.ApprovalWorkflow, "Please delete the resource named prod-db.")
 
-	require.True(t, env.IsWorkflowCompleted())
-	require.NoError(t, env.GetWorkflowError())
+			require.True(t, env.IsWorkflowCompleted())
+			if cancel {
+				require.True(t, temporal.IsCanceledError(env.GetWorkflowError()))
+				return
+			}
+			require.NoError(t, env.GetWorkflowError())
 
-	var res humanintheloop.Result
-	require.NoError(t, env.GetWorkflowResult(&res))
-	assert.True(t, res.Approved, "the workflow must record the human's approval")
-	// The final answer is produced only on the resumed pass — after approval.
-	assert.Contains(t, res.Answer, "Deleted")
+			var res humanintheloop.Result
+			require.NoError(t, env.GetWorkflowResult(&res))
+			assert.True(t, res.Approved, "the workflow must record the human's approval")
+			// The final answer is produced only on the resumed pass — after approval.
+			assert.Contains(t, res.Answer, "Deleted")
+		})
+	}
 }
 
 // TestApprovalWorkflowDenied proves denial also flows through: the human denies,
@@ -106,11 +123,14 @@ func TestApprovalWorkflowDenied(t *testing.T) {
 	require.NoError(t, err)
 	env.RegisterActivityWithOptions(acts.InvokeModel, activity.RegisterOptions{Name: googleadk.InvokeModelActivityName})
 
+	var callbacks int
 	// Ignore a stale approval, then accept a denial for the queried ID.
 	env.RegisterDelayedCallback(func() {
+		callbacks++
 		env.SignalWorkflow(googleadk.ConfirmationSignalName, map[string]any{"FunctionCallID": "stale", "Confirmed": true})
 	}, time.Second)
 	env.RegisterDelayedCallback(func() {
+		callbacks++
 		value, err := env.QueryWorkflow(humanintheloop.PendingConfirmationsQuery)
 		require.NoError(t, err)
 		var pending []googleadk.PendingConfirmation
@@ -122,6 +142,7 @@ func TestApprovalWorkflowDenied(t *testing.T) {
 	env.ExecuteWorkflow(humanintheloop.ApprovalWorkflow, "Please delete the resource named prod-db.")
 
 	require.True(t, env.IsWorkflowCompleted())
+	assert.Equal(t, 2, callbacks, "both signals must be delivered before the workflow finishes")
 	require.NoError(t, env.GetWorkflowError())
 
 	var res humanintheloop.Result

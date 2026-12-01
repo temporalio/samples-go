@@ -26,10 +26,11 @@ When the approval signal finally arrives, the agent resumes exactly where it pau
 
 - **`delete_resource` runs in-workflow and only *simulates* the delete** (it returns
   a status map) to keep the demo deterministic. A real destructive operation does I/O
-  and must not run in the workflow. Expose it with `googleadk.ActivityAsTool` and
-  wrap its toolset with `tool.WithConfirmation` to require approval before the
-  Activity runs. The Activity receives `context.Context` and cannot call
-  `RequestConfirmation` itself. `ActivityAsTool` alone does not require approval.
+  and must not run in the workflow. Keep `deleteResource` as the confirmation
+  gate. After approval, get the Workflow context with `googleadk.WorkflowContext(tctx)`
+  and use `workflow.ExecuteActivity` to run the real delete with Activity retry
+  and timeout options. The Activity receives `context.Context` and cannot call
+  `RequestConfirmation` itself.
 - **The workflow waits for all pending decisions before resuming.** ADK emits
   each confirmation request once, so the workflow keeps them until every request
   has a decision. Query `pending-confirmations` to see each request's

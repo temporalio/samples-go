@@ -60,9 +60,8 @@ type Result struct {
 //
 // NOTE: this runs in-workflow and only simulates the delete (it returns a status
 // map), which keeps the sample deterministic. A real destructive operation does
-// I/O and must NOT run in the workflow. Expose it with googleadk.ActivityAsTool
-// and wrap its toolset with tool.WithConfirmation to gate the Activity on approval.
-// The Activity itself receives context.Context and cannot request confirmation.
+// I/O and must NOT run in the workflow. Keep this confirmation gate, then use
+// googleadk.WorkflowContext(tctx) and workflow.ExecuteActivity after approval.
 func deleteResource(tctx agent.Context, args DeleteArgs) (map[string]any, error) {
 	if tctx.ToolConfirmation() == nil {
 		if err := tctx.RequestConfirmation("Delete "+args.Resource+"?", nil); err != nil {
@@ -161,7 +160,10 @@ func ApprovalWorkflow(ctx workflow.Context, request string) (Result, error) {
 			// Receive raw JSON so a failed decode cannot leave fields behind
 			// when the SDK reads the next signal into the same destination.
 			var raw json.RawMessage
-			decisions.Receive(ctx, &raw)
+			if err := workflow.Await(ctx, func() bool { return decisions.Len() > 0 }); err != nil {
+				return Result{}, err
+			}
+			decisions.ReceiveAsync(&raw)
 			var decision googleadk.ConfirmationDecision
 			// Decoding into this string/bool struct is deterministic.
 			err := json.Unmarshal(raw, &decision) //workflowcheck:ignore
