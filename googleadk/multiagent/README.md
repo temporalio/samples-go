@@ -15,10 +15,9 @@ workflow or a network round-trip — so the whole delegation is deterministic an
 replayable. Only the per-agent model calls and the `get_weather` tool cross the
 Activity boundary.
 
-Each agent is given a **distinct model name** (`gemini-3.8-flash-coordinator`,
-`-weather`, `-jokes`) so tests can register and script a separate `FakeModel` per
-agent; in production all three names resolve to the same real Gemini model behind
-`googleadk.InvokeModel`.
+Every agent uses the same Gemini model name (`gemini-3.8-flash`). ADK sends this
+name in the API request, so it must be a real model name rather than an alias for
+an agent. Tests use one `FakeModel` scripted in the order the agents call it.
 
 ### Prerequisites
 
@@ -47,7 +46,7 @@ one `googleadk.InvokeModel` Activity per agent turn plus the `get_weather` Activ
 
 ### Test without a live LLM
 
-`workflow_test.go` scripts each agent's `FakeModel` (coordinator transfers to
+`workflow_test.go` scripts a shared `FakeModel` (coordinator transfers to
 `weather`; the weather specialist calls `get_weather` then answers) and asserts the
 transfer took effect, so it needs no API key or network:
 ```bash
