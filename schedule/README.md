@@ -12,3 +12,5 @@ to start worker for schedule workflow.
 go run schedule/starter/main.go
 ```
 to start a schedule to run a workflow every second.
+
+To pause a schedule automatically when a run fails, see the [pause on failure sample](./pause-on-failure).

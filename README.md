@@ -78,7 +78,8 @@ with an external configuration file, like TOML, decoupling connection settings f
   Additional documentation: [What is a Temporal Cron Job?](https://docs.temporal.io/cron-job).
 
 - [**Schedule Workflow**](./schedule): Demonstrates a recurring Workflow
-  Execution that occurs according to a schedule.
+  Execution that occurs according to a schedule. The [pause on failure](./schedule/pause-on-failure)
+  sample pauses the schedule when a run fails.
   documentation: [Schedule](https://docs.temporal.io/schedule).
 
 - [**Encryption**](./encryption): How to use encryption for
