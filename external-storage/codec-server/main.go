@@ -86,13 +86,11 @@ func newCORSHTTPHandler(origin string, next http.Handler) http.Handler {
 // newCodecServerHandler builds the codec server's HTTP handler stack against the given
 // external storage driver.
 //
-// PreStorageCodecs runs before storage on encode and after retrieval on
-// decode, mirroring what the client-side DataConverter does. The handler must
-// use the same codec + external storage configuration as the worker and
-// starter so each side can read what the other wrote.
+// The handler must use the same codecs and storage driver as the worker and
+// starter so each can read payloads written by the others.
 func newCodecServerHandler(driver converter.StorageDriver) (http.Handler, error) {
 	defaultNamespaceHandler, err := converter.NewPayloadHTTPHandler(converter.PayloadHTTPHandlerOptions{
-		PreStorageCodecs: []converter.PayloadCodec{
+		Codecs: []converter.PayloadCodec{
 			converter.NewZlibCodec(converter.ZlibCodecOptions{AlwaysEncode: true}),
 		},
 		ExternalStorage: converter.ExternalStorage{
