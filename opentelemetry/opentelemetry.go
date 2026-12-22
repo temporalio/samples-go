@@ -26,7 +26,7 @@ func Workflow(ctx workflow.Context, name string) error {
 		StartToCloseTimeout: 10 * time.Second,
 	})
 
-	err := workflow.ExecuteActivity(ctx, Activity).Get(ctx, nil)
+	err := workflow.ExecuteActivity(ctx, Activity, name).Get(ctx, nil)
 
 	if err != nil {
 		logger.Error("Activity failed.", "Error", err)
