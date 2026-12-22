@@ -52,7 +52,9 @@ func MultiChoiceWorkflow(ctx workflow.Context) error {
 
 	// wait until all items in the basket order are processed
 	for _, future := range futures {
-		_ = future.Get(ctx, nil)
+		if err := future.Get(ctx, nil); err != nil {
+			return err
+		}
 	}
 
 	logger.Info("Workflow completed.")
