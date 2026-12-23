@@ -1,5 +1,5 @@
 // Package chat demonstrates a long-lived, update-driven Google ADK (adk-go) chat
-// running durably on Temporal with the go.temporal.io/sdk/contrib/googleadk
+// running durably on Temporal with the go.temporal.io/googleadk
 // integration. A single Workflow serves an ongoing conversation: each user message
 // arrives as a Temporal Update, the agent answers it on the SAME ADK session (so
 // history accumulates), and the answer is returned on the Update itself — no signal
@@ -23,7 +23,7 @@ import (
 	"google.golang.org/adk/v2/session"
 	"google.golang.org/genai"
 
-	"go.temporal.io/sdk/contrib/googleadk"
+	"go.temporal.io/googleadk"
 )
 
 const (
@@ -31,7 +31,7 @@ const (
 	TaskQueue = "google-adk-chat"
 
 	// ModelName is the Gemini model name the agent ships in-workflow.
-	ModelName = "gemini-2.0-flash"
+	ModelName = "gemini-3.8-flash"
 
 	// SendMessageUpdateName is the Update that delivers a user message and returns
 	// the agent's answer. An Update (rather than a signal + query) lets the caller

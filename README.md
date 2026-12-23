@@ -43,7 +43,7 @@ with an external configuration file, like TOML, decoupling connection settings f
 - **Async activity completion**: Example of
   an [Expense reporting](./expense) Workflow that communicates with a
   server API. Additional
-  documentation: [How to complete an Activity Execution asynchronously in Go](https://docs.temporal.io/application-development/foundations/#develop-activities)
+  documentation: [How to complete an Activity Execution asynchronously in Go](https://docs.temporal.io/develop/go/activities/asynchronous-activity)
 
 - [**Retry Activity Execution**](./retryactivity): This sample
   executes an unreliable Activity. The Activity is executed with a custom Retry Policy. If the Activity Execution fails,
@@ -65,7 +65,7 @@ with an external configuration file, like TOML, decoupling connection settings f
   Workflow Execution has been cancelled.
 
 - **Coroutines**: Do not use native `go` routines in Workflows. Instead use Temporal coroutines (`workflow.Go()`) to
-  maintain a [deterministic](https://docs.temporal.io/application-development/foundations/#develop-workflows) Workflow. Can be
+  maintain a [deterministic](https://docs.temporal.io/workflow-definition#deterministic-constraints) Workflow. Can be
   seen in the [Goroutine](./goroutine)
   , [DSL](./dsl)
   , [Recovery](./recovery)
@@ -75,11 +75,12 @@ with an external configuration file, like TOML, decoupling connection settings f
   Execution that occurs according to a cron schedule. This sample showcases the `HasLastCompletionResult` and
   `GetLastCompletionResult` APIs which are used to pass information between executions. **Note that we recommend
   using Schedules instead of Cron Jobs.**
-  Additional documentation: [What is a Temporal Cron Job?](https://docs.temporal.io/docs/content/what-is-a-temporal-cron-job).
+  Additional documentation: [What is a Temporal Cron Job?](https://docs.temporal.io/cron-job).
 
 - [**Schedule Workflow**](./schedule): Demonstrates a recurring Workflow
-  Execution that occurs according to a schedule.
-  documentation: [Schedule](https://docs.temporal.io/workflows#schedule).
+  Execution that occurs according to a schedule. The [pause on failure](./schedule/pause-on-failure)
+  sample pauses the schedule when a run fails.
+  documentation: [Schedule](https://docs.temporal.io/schedule).
 
 - [**Encryption**](./encryption): How to use encryption for
   Workflow/Activity data with the DataConverter API. Also includes an example of stacking encoders (in this case
@@ -95,11 +96,11 @@ with an external configuration file, like TOML, decoupling connection settings f
 
 - [**Query Example**](./query): Demonstrates how to Query the state
   of a single Workflow Execution using the `QueryWorkflow` and `SetQueryHandler` APIs. Additional
-  documentation: [How to Query a Workflow Execution in Go](https://docs.temporal.io/application-development/features/#queries).
+  documentation: [How to Query a Workflow Execution in Go](https://docs.temporal.io/develop/go/workflows/message-passing#queries).
 
 - **Selectors**: Do not use the native Go `select` statement. Instead
-  use [Go SDK Selectors](https://docs.temporal.io/docs/go/selectors) (`selector.Select(ctx)`) to maintain
-  a [deterministic](https://docs.temporal.io/application-development/foundations/#develop-workflows) Workflow. Can be seen in
+  use [Go SDK Selectors](https://docs.temporal.io/develop/go/workflows/selectors) (`selector.Select(ctx)`) to maintain
+  a [deterministic](https://docs.temporal.io/workflow-definition#deterministic-constraints) Workflow. Can be seen in
   the [Pick First](./pickfirst)
   , [Mutex](./mutex)
   , [DSL](./dsl),
@@ -108,7 +109,7 @@ with an external configuration file, like TOML, decoupling connection settings f
 - **Sessions**: Demonstrates how to bind a set of Activity Executions to a specific Worker after the first Activity
   executes. This feature is showcased in
   the [File Processing example](./fileprocessing). Addition
-  documentation: [How to use Sessions in Go](https://docs.temporal.io/tasks/#sessions).
+  documentation: [How to use Sessions in Go](https://docs.temporal.io/develop/go/workers/sessions).
 
 - **Signals**: Can be seen in the [Recovery](./recovery)
   and [Mutex](./mutex) examples. Additional
@@ -133,10 +134,18 @@ with an external configuration file, like TOML, decoupling connection settings f
   the `context.Context` object across the Workflow Execution. The `context.Context` object is populated with information
   prior to calling `StartWorkflow`. This example demonstrates that the information is available in the Workflow
   Execution and Activity Executions. Additional
-  documentation: [How to use tracing in Go](https://docs.temporal.io/go/tracing).
+  documentation: [How to use tracing in Go](https://docs.temporal.io/develop/go/platform/observability#tracing).
 
 - [**OpenTelemetry**](./opentelemetry): Demonstrates how to instrument the Workflows and
   Activities with OpenTelemetry.
+
+- [**OpenTelemetry v2**](./opentelemetry-v2): Demonstrates replay-safe OpenTelemetry
+  instrumentation with the v2 plugin. The
+  [automatic instrumentation](./opentelemetry-v2/automatic-instrumentation) sample enables
+  Temporal SDK operation spans and metrics. The custom
+  [Workflow-to-Activity](./opentelemetry-v2/workflow-activity-propagation)
+  and [Client-to-Update](./opentelemetry-v2/client-update-propagation)
+  samples create application spans.
 
 - [**Updatable Timer**](./updatabletimer): Demonstrates timer
   cancellation and use of a Selector to wait on a Future and a Channel simultaneously.
@@ -166,11 +175,12 @@ with an external configuration file, like TOML, decoupling connection settings f
   streaming.
 
 - [**Google ADK agent**](./googleadk): Demonstrates running Google ADK (`adk-go`) agents
-  durably using the `googleadk` contrib integration: the agent loop runs in a Workflow, the
+  durably using the `googleadk` integration: the agent loop runs in a Workflow, the
   model call runs as an Activity, and a tool is exposed as a durable Activity via
   `ActivityAsTool`. Includes scenario subdirectories for a [multi-agent](./googleadk/multiagent)
   system, [human-in-the-loop](./googleadk/humanintheloop) tool approval (durable wait on a
-  signal), and a [continue-as-new chat](./googleadk/chat).
+  signal), a [continue-as-new chat](./googleadk/chat), and [model-usage
+  metrics](./googleadk/metrics).
 
 ### Dynamic Workflow logic examples
 
@@ -225,21 +235,9 @@ These samples demonstrate some common control flow patterns using Temporal's Go 
 
 - [**Worker-specific Task Queues**](./worker-specific-task-queues): Use a unique task queue per Worker to have certain Activities only run on that specific Worker. For instance for a file processing Workflow, where one Activity downloads a file and subsequent Activities need to operate on that file. (If multiple Workers were on the same queue, subsequent Activities may get run on different machines that don't have the downloaded file.)
 
-- [**Nexus**](./nexus): Demonstrates how to use the Nexus APIs to facilitate cross namespace calls.
-
-- [**Nexus Cancelation**](./nexus-cancelation): Demonstrates how to cancel a Nexus operation from a caller workflow.
-
-- [**Nexus Context Propagation**](./nexus-context-propagation): Demonstrates how to propagate context through client calls, workflows, and Nexus headers.
-
-
-
 ### Scenario based examples
 
 - [**Safe Message Handler**](./safe_message_handler): This demonstrates how to safely handle concurrent update and signal requests.
-
-- [**Nexus Messaging**](./nexus-messaging): Demonstrates how send signal, update and query messages through Nexus.
-  This contains two samples, one sending messages to an existing workflow and a second that creates a workflow through Nexus
-  and sends messages to it.
 
 - [**DSL Workflow**](./dsl): Demonstrates how to implement a
   DSL-based Workflow. This sample contains 2 yaml files that each define a custom "workflow" which instructs the
@@ -279,6 +277,34 @@ resource waiting for its successful completion
 
 - [**Worker Versioning**](./worker-versioning):
   Demonstrates how to use worker versioning to manage workflow code changes.
+
+### Nexus examples
+
+- [**Nexus**](./nexus): Demonstrates how to use the Nexus APIs to facilitate cross namespace calls.
+
+- [**Nexus Serialization Context**](./nexus-serialization-context): Demonstrates how to select encryption keys and
+  compression by endpoint for synchronous and workflow-backed asynchronous Nexus operations.
+
+- [**Nexus Cancelation**](./nexus-cancelation): Demonstrates how to cancel a Nexus Operation from a caller Workflow.
+
+- [**Nexus Context Propagation**](./nexus-context-propagation): Demonstrates how to propagate context through client 
+  calls, Workflows, and Nexus headers.
+
+- [**Nexus Messaging**](./nexus-messaging): Demonstrates how to send signal, update and query messages through Nexus.
+  This contains two samples, one sending messages to an existing Workflow and a second that creates a Workflow through
+  Nexus and sends messages to it.
+
+- [**Nexus Messaging Temporal Operation**](./nexus-messaging-temporal-operation): Demonstrates how to send signal, update and query messages through Nexus.
+  This version uses a generic Nexus handler API in `temporalnexus` so one operation can return either a sync result or start a Workflow-backed async run from a single `Start` callback.
+
+- [**Nexus Multiple Arguments**](./nexus-multiple-arguments): Demonstrates how to map a Nexus Operation to a Workflow
+  that takes multiple arguments.
+
+- [**Standalone Nexus Operations**](./nexus-standalone-operations): Demonstrates how to execute Nexus Operations
+  directly from a Temporal Client, without a caller Workflow.
+
+- [**Nexus Standalone Activity**](./nexus-standalone-activity): Demonstrates how to back a Nexus Operation with a
+  Standalone Activity.
 
 ### Serverless
 
