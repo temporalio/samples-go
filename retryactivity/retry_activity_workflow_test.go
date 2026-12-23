@@ -25,7 +25,7 @@ func (s *UnitTestSuite) Test_Workflow() {
 	env.RegisterActivity(BatchProcessingActivity)
 	var startedIDs []int
 	env.OnActivity(BatchProcessingActivity, mock.Anything, mock.Anything, mock.Anything, mock.Anything).
-		Return(func(ctx context.Context, firstTaskID, batchSize int, processDelay time.Duration) error {
+		Return(func(ctx context.Context, firstTaskID, batchSize int, _ time.Duration) error {
 			i := firstTaskID
 			if activity.HasHeartbeatDetails(ctx) {
 				var completedIdx int
@@ -35,7 +35,7 @@ func (s *UnitTestSuite) Test_Workflow() {
 			}
 			startedIDs = append(startedIDs, i)
 
-			return BatchProcessingActivity(ctx, firstTaskID, batchSize, time.Nanosecond /* override for test */)
+			return batchProcessingActivity(ctx, firstTaskID, batchSize, 0, 0)
 		})
 	env.ExecuteWorkflow(RetryWorkflow)
 

@@ -11,6 +11,7 @@ import (
 	commonpb "go.temporal.io/api/common/v1"
 	enumspb "go.temporal.io/api/enums/v1"
 	workflowservice "go.temporal.io/api/workflowservice/v1"
+	"go.temporal.io/sdk/activity"
 	"go.temporal.io/sdk/client"
 	"go.temporal.io/sdk/testsuite"
 	"go.temporal.io/sdk/worker"
@@ -33,7 +34,10 @@ func TestResetActivityAttemptRemainsVisible(t *testing.T) {
 	c := server.Client()
 	w := worker.New(c, taskQueue, worker.Options{})
 	w.RegisterWorkflow(RetryWorkflow)
-	w.RegisterActivity(BatchProcessingActivity)
+	// Remove the simulated work time so only the failure delay can keep attempt 1 visible.
+	w.RegisterActivityWithOptions(func(ctx context.Context, firstTaskID, batchSize int, _ time.Duration) error {
+		return BatchProcessingActivity(ctx, firstTaskID, batchSize, 0)
+	}, activity.RegisterOptions{Name: "BatchProcessingActivity"})
 	require.NoError(t, w.Start())
 	defer w.Stop()
 

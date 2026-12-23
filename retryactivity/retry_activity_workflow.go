@@ -9,6 +9,8 @@ import (
 	"go.temporal.io/sdk/workflow"
 )
 
+const simulatedFailureDelay = 5 * time.Second
+
 /**
  * This sample workflow executes unreliable activity with retry policy. If activity execution failed, server will
  * schedule retry based on retry policy configuration. The activity also heartbeat progress so it could resume from
@@ -41,6 +43,10 @@ func RetryWorkflow(ctx workflow.Context) error {
 // BatchProcessingActivity process batchSize of jobs starting from firstTaskID. This activity will heartbeat to report
 // progress, and it could fail sometimes. Use retry policy to retry when it failed, and resume from reported progress.
 func BatchProcessingActivity(ctx context.Context, firstTaskID, batchSize int, processDelay time.Duration) error {
+	return batchProcessingActivity(ctx, firstTaskID, batchSize, processDelay, simulatedFailureDelay)
+}
+
+func batchProcessingActivity(ctx context.Context, firstTaskID, batchSize int, processDelay, failureDelay time.Duration) error {
 	logger := activity.GetLogger(ctx)
 
 	i := firstTaskID
@@ -64,6 +70,8 @@ func BatchProcessingActivity(ctx context.Context, firstTaskID, batchSize int, pr
 		// simulate failure after process 1/3 of the tasks
 		if taskProcessedInThisAttempt >= batchSize/3 && i < firstTaskID+batchSize-1 {
 			logger.Info("Activity failed, will retry...")
+			// Allow time to observe the attempt after an activity reset.
+			time.Sleep(failureDelay)
 			// Activity could return *ApplicationError which is always retryable.
 			// To return non-retryable error use temporal.NewNonRetryableApplicationError() constructor.
 			return temporal.NewApplicationError("some retryable error", "SomeType")
