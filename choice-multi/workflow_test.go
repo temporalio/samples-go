@@ -3,7 +3,9 @@ package choice_multi
 import (
 	"testing"
 
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/suite"
+	"go.temporal.io/sdk/temporal"
 	"go.temporal.io/sdk/testsuite"
 )
 
@@ -29,4 +31,25 @@ func (s *UnitTestSuite) Test_MultiChoiceWorkflow() {
 
 	s.True(env.IsWorkflowCompleted())
 	s.NoError(env.GetWorkflowError())
+}
+
+func (s *UnitTestSuite) Test_MultiChoiceWorkflow_ActivityFailure() {
+	env := s.NewTestWorkflowEnvironment()
+
+	orderChoices := []string{
+		OrderChoiceApple,
+		OrderChoiceBanana}
+	activities := &OrderActivities{OrderChoices: orderChoices}
+	env.RegisterActivity(activities)
+	env.OnActivity(activities.GetBasketOrder, mock.Anything).Return(orderChoices, nil)
+	env.OnActivity(activities.OrderApple, mock.Anything).Return(
+		temporal.NewNonRetryableApplicationError("apple out of stock", "OutOfStock", nil))
+	env.OnActivity(activities.OrderBanana, mock.Anything).Return(nil)
+
+	env.ExecuteWorkflow(MultiChoiceWorkflow)
+
+	s.True(env.IsWorkflowCompleted())
+	err := env.GetWorkflowError()
+	s.Error(err)
+	s.Contains(err.Error(), "apple out of stock")
 }
