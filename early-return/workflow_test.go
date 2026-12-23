@@ -27,6 +27,7 @@ func Test_CompleteTransaction_Succeeds(t *testing.T) {
 			OnComplete: func(i interface{}, err error) {
 				require.NoError(t, err)
 				require.NotEmpty(t, i.(*Transaction).ID)
+				require.Equal(t, "initialized", i.(*Transaction).Status)
 			},
 		})
 	}, 0) // NOTE: zero delay ensures Update is delivered in first workflow task
@@ -34,6 +35,9 @@ func Test_CompleteTransaction_Succeeds(t *testing.T) {
 
 	require.True(t, env.IsWorkflowCompleted())
 	require.NoError(t, env.GetWorkflowError())
+	var result Transaction
+	require.NoError(t, env.GetWorkflowResult(&result))
+	require.Equal(t, "completed", result.Status)
 }
 
 func Test_CompleteTransaction_Fails(t *testing.T) {
