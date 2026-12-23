@@ -34,22 +34,45 @@ func main() {
 	log.Println("Started workflow", "WorkflowID", we.GetID(), "RunID", we.GetRunID())
 
 	// The agent will call delete_resource, which pauses awaiting human approval.
-	// The workflow is now durably blocked on the confirmation signal — it would
+	// The workflow durably blocks on the confirmation signal — it would
 	// stay blocked indefinitely (surviving worker restarts) until a decision
-	// arrives. Here we simulate a human approving after a short delay.
-	log.Println("Waiting for the agent to pause on confirmation, then approving...")
-	time.Sleep(3 * time.Second)
-
-	decision := googleadk.ConfirmationDecision{Confirmed: true}
-	if err := c.SignalWorkflow(context.Background(), we.GetID(), we.GetRunID(), googleadk.ConfirmationSignalName, decision); err != nil {
-		log.Fatalln("Unable to signal approval", err)
-	}
-	log.Println("Sent approval signal")
-
-	// Synchronously wait for the workflow completion.
+	// arrives. Here we simulate a human approving each request returned by the
+	// query. A real operator should inspect the tool arguments before approving.
 	var res humanintheloop.Result
-	if err := we.Get(context.Background(), &res); err != nil {
-		log.Fatalln("Unable to get workflow result", err)
+	done := make(chan error, 1)
+	go func() { done <- we.Get(context.Background(), &res) }()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	sent := map[string]bool{}
+	for {
+		select {
+		case err := <-done:
+			if err != nil {
+				log.Fatalln("Unable to get workflow result", err)
+			}
+			log.Printf("Approved=%v answer=%q", res.Approved, res.Answer)
+			return
+		case <-ticker.C:
+			value, err := c.QueryWorkflow(context.Background(), we.GetID(), we.GetRunID(), humanintheloop.PendingConfirmationsQuery)
+			if err != nil {
+				log.Println("Unable to query pending confirmations; will retry", err)
+				continue
+			}
+			var pending []googleadk.PendingConfirmation
+			if err := value.Get(&pending); err != nil {
+				log.Fatalln("Unable to decode pending confirmations", err)
+			}
+			for _, request := range pending {
+				if sent[request.FunctionCallID] {
+					continue
+				}
+				log.Printf("Approving %s: %s (tool call: %+v)", request.FunctionCallID, request.Hint, request.OriginalCall)
+				decision := googleadk.ConfirmationDecision{FunctionCallID: request.FunctionCallID, Confirmed: true}
+				if err := c.SignalWorkflow(context.Background(), we.GetID(), we.GetRunID(), googleadk.ConfirmationSignalName, decision); err != nil {
+					log.Fatalln("Unable to signal approval", err)
+				}
+				sent[request.FunctionCallID] = true
+			}
+		}
 	}
-	log.Printf("Approved=%v answer=%q", res.Approved, res.Answer)
 }
